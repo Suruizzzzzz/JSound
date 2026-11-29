@@ -12,7 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
 import { StatusBar } from 'expo-status-bar';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
@@ -20,6 +20,7 @@ import { usePlayerStore } from '@/store/playerStore';
 import { useThemeStore } from '@/store/themeStore';
 import { updateTrackArtwork, updateTrackMetadata as updateTrackMetadataInDb } from '@/lib/database';
 import DotMatrixVisualizer from '@/components/DotMatrixVisualizer';
+import LyricsModal from '@/components/LyricsModal';
 import { createStyles } from './NowPlayingModal.styles';
 
 function formatTime(seconds: number): string {
@@ -121,6 +122,11 @@ export default function NowPlayingModal() {
     (state) => state.updateTrackMetadata
   );
 
+  // Lyrics state
+  const currentLyrics = usePlayerStore((state) => state.currentLyrics);
+  const isLyricsLoading = usePlayerStore((state) => state.isLyricsLoading);
+  const hasLyrics = Boolean(currentLyrics && currentLyrics.lines.length > 0);
+
   const theme = useThemeStore((state) => state.theme);
   const mode = useThemeStore((state) => state.mode);
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -136,6 +142,9 @@ export default function NowPlayingModal() {
 
   // Track options modal state (•••)
   const [showTrackMenuModal, setShowTrackMenuModal] = useState(false);
+
+  // Lyrics modal state
+  const [showLyricsModal, setShowLyricsModal] = useState(false);
 
   // Edit track metadata modal state
   const [showEditModal, setShowEditModal] = useState(false);
@@ -237,6 +246,16 @@ export default function NowPlayingModal() {
         title: cleanTitle,
         artist: cleanArtist,
       });
+      usePlayerStore
+        .getState()
+        .fetchLyricsForTrack(
+          currentTrack.id,
+          cleanTitle,
+          cleanArtist,
+          currentTrack.duration || 0,
+          currentTrack.local_audio_uri
+        )
+        .catch(() => {});
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
       console.warn('Failed to update song metadata:', err);
@@ -297,14 +316,34 @@ export default function NowPlayingModal() {
             </Text>
           </View>
 
-          <TouchableOpacity
-            style={styles.headerIconButton}
-            onPress={() => setShowTrackMenuModal(true)}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-            accessibilityLabel="Track options"
-          >
-            <Ionicons name="ellipsis-horizontal" size={20} color={theme.textPrimary} />
-          </TouchableOpacity>
+          <View style={styles.headerRightContainer}>
+            {/* Lyrics Toggle Button */}
+            <TouchableOpacity
+              style={styles.headerIconButton}
+              onPress={() => setShowLyricsModal(true)}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityLabel={hasLyrics ? 'View lyrics' : 'Search lyrics'}
+              disabled={isLyricsLoading}
+            >
+              <MaterialCommunityIcons
+                name="microphone-variant"
+                size={22}
+                color={hasLyrics ? theme.primary : theme.textSecondary}
+              />
+              {isLyricsLoading && (
+                <View style={styles.loadingIndicator} />
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.headerIconButton}
+              onPress={() => setShowTrackMenuModal(true)}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityLabel="Track options"
+            >
+              <Ionicons name="ellipsis-horizontal" size={20} color={theme.textPrimary} />
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Minimalist Monochrome Artwork / Dot-Matrix Visualizer Section */}
@@ -587,6 +626,12 @@ export default function NowPlayingModal() {
             </View>
           </View>
         </Modal>
+
+        {/* Lyrics Modal */}
+        <LyricsModal
+          visible={showLyricsModal}
+          onClose={() => setShowLyricsModal(false)}
+        />
       </SafeAreaView>
     </Modal>
   );

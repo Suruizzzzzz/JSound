@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Track, RepeatMode } from '@/types/music';
+import { Track, RepeatMode, LyricsData } from '@/types/music';
 import {
   getTrackById,
   resolveLocalTrackUri,
@@ -19,6 +19,11 @@ import {
   extractVideoId,
   resolveOnlineStreamUrl,
 } from '@/services/musicDownloadService';
+import {
+  buildNormalizedLyricsKey,
+  fetchLyrics,
+  subscribeToLyricsCached,
+} from '@/services/lyricsService';
 
 export interface PlaybackContext {
   type: 'library' | 'playlist' | 'search' | 'search-radio';
@@ -41,6 +46,13 @@ interface PlayerState {
   isBuffering: boolean;
   isSeeking: boolean;
   isModalOpen: boolean;
+
+  // Lyrics state
+  currentLyrics: LyricsData | null;
+  activeLineIndex: number;
+  isLyricsLoading: boolean;
+
+  // Actions
 
   // Actions
   setTracks: (tracks: Track[]) => void;
@@ -71,6 +83,19 @@ interface PlayerState {
     trackId: string,
     updates: { title?: string; artist?: string; local_artwork_uri?: string | null }
   ) => void;
+
+  // Lyrics actions
+  fetchLyricsForTrack: (
+    trackId: string,
+    title: string,
+    artist: string,
+    duration: number,
+    localAudioUri?: string
+  ) => Promise<void>;
+  setCurrentLyrics: (lyrics: LyricsData | null) => void;
+  setActiveLineIndex: (index: number) => void;
+  setIsLyricsLoading: (loading: boolean) => void;
+  clearLyrics: () => void;
 }
 
 // In-Memory Stream URL Cache (TTL: 30 minutes)
@@ -166,6 +191,7 @@ export function preWarmTrackStreams(tracks: Track[]): void {
 let sleepTimerHandle: ReturnType<typeof setTimeout> | null = null;
 let radioFetchPromise: Promise<void> | null = null;
 let playbackSessionId = 0;
+let lyricsRequestSeq = 0;
 let lastSeekTimestamp = 0;
 let lastSeekTarget: number | null = null;
 let lastHandledFinishSession = -1;
@@ -269,6 +295,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   isSeeking: false,
   isModalOpen: false,
 
+  // Lyrics state
+  currentLyrics: null,
+  activeLineIndex: -1,
+  isLyricsLoading: false,
+
   setTracks: (tracks) => set({ tracks }),
 
   setQueue: (queue, context) =>
@@ -330,9 +361,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const queueChanged = resolvedQueue !== state.queue;
 
     // 1. Instant Optimistic Track Selection (< 50ms UI response on synchronous tick)
+    const isTrackChanged = state.currentTrack?.id !== track.id;
+    if (isTrackChanged) {
+      lyricsRequestSeq += 1;
+    }
     set({
       currentTrack: track,
       ...(queueChanged ? { queue: resolvedQueue } : {}),
+      ...(isTrackChanged ? { currentLyrics: null, activeLineIndex: -1, isLyricsLoading: false } : {}),
       isPlaying: true,
       isLoading: true,
       isBuffering: true,
@@ -599,6 +635,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
       set({ isPlaying: true, isLoading: false, isBuffering: false });
 
+      // Fetch lyrics for the current track (offline-first: cache -> local .lrc/tags -> LRCLIB)
+      runAfterCurrentFrame(() => {
+        if (session !== playbackSessionId) return;
+        get().fetchLyricsForTrack(
+          activeTrack.id,
+          activeTrack.title,
+          activeTrack.artist,
+          activeTrack.duration || 0,
+          activeTrack.local_audio_uri
+        );
+      });
+
       // Defer non-critical background prefetch until after playback interaction settles
       runAfterCurrentFrame(() => {
         if (session !== playbackSessionId) return;
@@ -651,7 +699,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       playbackContext?.type === 'search-radio' &&
       (currentIndex === -1 || currentIndex >= currentQueue.length - 1)
     ) {
+      const seedTrackId = currentTrack?.id;
       await get().fetchRelatedRadioTracks(currentTrack);
+      if (get().currentTrack?.id !== seedTrackId) {
+        return;
+      }
       currentQueue = get().queue;
       currentIndex = currentQueue.findIndex((t) => t.id === currentTrack?.id);
     }
@@ -838,6 +890,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   resetPlaybackOnLogout: async () => {
     playbackSessionId += 1;
+    lyricsRequestSeq += 1;
     lastHandledFinishSession = -1;
     lastSeekTarget = null;
     lastSeekTimestamp = 0;
@@ -863,6 +916,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       duration: 0,
       sleepTimerMinutes: null,
       playbackContext: null,
+      currentLyrics: null,
+      activeLineIndex: -1,
+      isLyricsLoading: false,
     });
   },
 
@@ -931,4 +987,51 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       });
     }
   },
+
+  // Lyrics actions
+  fetchLyricsForTrack: async (
+    trackId: string,
+    title: string,
+    artist: string,
+    duration: number,
+    localAudioUri?: string
+  ) => {
+    const reqSeq = ++lyricsRequestSeq;
+    set({ isLyricsLoading: true });
+    try {
+      const lyrics = await fetchLyrics(trackId, title, artist, duration, { localAudioUri });
+      if (reqSeq === lyricsRequestSeq && get().currentTrack?.id === trackId) {
+        set({ currentLyrics: lyrics, activeLineIndex: -1 });
+      }
+    } catch (error) {
+      console.warn('[PlayerStore] Failed to fetch lyrics:', error);
+      if (reqSeq === lyricsRequestSeq && get().currentTrack?.id === trackId) {
+        set({ currentLyrics: null, activeLineIndex: -1 });
+      }
+    } finally {
+      if (reqSeq === lyricsRequestSeq && get().currentTrack?.id === trackId) {
+        set({ isLyricsLoading: false });
+      }
+    }
+  },
+
+  setCurrentLyrics: (lyrics: LyricsData | null) => set({ currentLyrics: lyrics, activeLineIndex: -1 }),
+
+  setActiveLineIndex: (index: number) => set({ activeLineIndex: index }),
+
+  setIsLyricsLoading: (loading: boolean) => set({ isLyricsLoading: loading }),
+
+  clearLyrics: () => set({ currentLyrics: null, activeLineIndex: -1, isLyricsLoading: false }),
 }));
+
+subscribeToLyricsCached((lyrics, cachedKey) => {
+  const state = usePlayerStore.getState();
+  const active = state.currentTrack;
+  if (!active || lyrics.lines.length === 0) return;
+  if (state.currentLyrics && state.currentLyrics.lines.length > 0) return;
+
+  const activeKey = buildNormalizedLyricsKey(active.title, active.artist);
+  if (active.id === lyrics.trackId || (cachedKey && activeKey === cachedKey)) {
+    usePlayerStore.setState({ currentLyrics: lyrics, activeLineIndex: -1 });
+  }
+});

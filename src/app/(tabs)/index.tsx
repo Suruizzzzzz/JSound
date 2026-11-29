@@ -24,6 +24,7 @@ import { usePlayerStore, preWarmTrackStreams, type PlaybackContext } from '@/sto
 import { useThemeStore } from '@/store/themeStore';
 import { useAuthStore } from '@/store/authStore';
 import { scanLocalMusic, pickAndImportAudioFiles } from '@/services/localScannerService';
+import { queueBackgroundLyricsPreFetch } from '@/services/lyricsService';
 import { getAllTracks, deleteTrack as removeTrackFromDb } from '@/repositories/trackRepository';
 import {
   createPlaylist,
@@ -401,6 +402,7 @@ export default function LibraryScreen() {
               setTracks(nextTracks);
             }
             setPlaylists(storedPlaylists);
+            queueBackgroundLyricsPreFetch(nextTracks);
           }
         } catch (e) {
           console.warn('Failed to refresh tracks on tab focus:', e);

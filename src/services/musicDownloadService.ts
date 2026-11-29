@@ -5,6 +5,7 @@ import { Track } from '@/types/music';
 import { saveTrack, getAllTracks, normalizeLocalFileUri } from '@/repositories/trackRepository';
 import { getActiveUserId } from '@/lib/database';
 import { usePlayerStore } from '@/store/playerStore';
+import { queueBackgroundLyricsPreFetch } from '@/services/lyricsService';
 
 export interface OnlineTrackResult {
   id: string;
@@ -1124,6 +1125,7 @@ export async function downloadTrackToOfflineLibrary(
   };
 
   await saveTrack(newTrack, activeUserId);
+  queueBackgroundLyricsPreFetch([newTrack]);
 
   // Refresh playerStore ONLY if this is a personal library track (not playlist-isolated)
   if (!isPlaylistOnly) {

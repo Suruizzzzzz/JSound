@@ -158,8 +158,10 @@ export async function handleUserLoginTransition(userId: string): Promise<void> {
       // Refresh player store tracks for this user
       const { getAllTracks } = await import('@/repositories/trackRepository');
       const { usePlayerStore } = await import('@/store/playerStore');
+      const { queueBackgroundLyricsPreFetch } = await import('@/services/lyricsService');
       const userTracks = await getAllTracks(userId);
       usePlayerStore.getState().setTracks(userTracks);
+      queueBackgroundLyricsPreFetch(userTracks);
 
       // Trigger cloud sync to upload newly claimed tracks & pull remote tracks
       useAuthStore.getState().syncPlaylistsToCloud().catch((syncErr) => {

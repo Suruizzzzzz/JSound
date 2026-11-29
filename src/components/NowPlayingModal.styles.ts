@@ -44,6 +44,23 @@ export const createStyles = (theme: ThemeColors) =>
       alignItems: 'center',
       flex: 1,
     },
+    headerRightContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      width: 40,
+      justifyContent: 'flex-end',
+    },
+    loadingIndicator: {
+      position: 'absolute',
+      top: 8,
+      right: 8,
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: '#F4F4F2',
+      opacity: 0.6,
+    },
     headerSuperText: {
       fontSize: 10,
       fontWeight: '700',

@@ -8,6 +8,7 @@ import {
   OnlineTrackResult,
 } from '@/services/musicDownloadService';
 import { usePlayerStore } from '@/store/playerStore';
+import { queueBackgroundLyricsPreFetch } from '@/services/lyricsService';
 
 function resolveSyncOnlineId(track: Track): string {
   if (track.youtube_id && track.youtube_id.trim().length > 0) {
@@ -150,6 +151,7 @@ export const useSyncProgressStore = create<SyncProgressState>((set, get) => ({
     const refreshed = await getAllTracks().catch(() => []);
     if (refreshed.length > 0) {
       usePlayerStore.getState().setTracks(refreshed);
+      queueBackgroundLyricsPreFetch(refreshed);
     }
 
     set({

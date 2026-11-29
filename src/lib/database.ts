@@ -89,6 +89,24 @@ export async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
       PRIMARY KEY (user_id, id)
     );
 
+    CREATE TABLE IF NOT EXISTS lyrics_cache (
+      track_id TEXT NOT NULL,
+      user_id TEXT NOT NULL DEFAULT 'local_guest',
+      normalized_key TEXT,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      raw_lrc TEXT NOT NULL,
+      parsed_json TEXT NOT NULL,
+      is_synced INTEGER NOT NULL DEFAULT 1,
+      fetched_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, track_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_lyrics_cache_user_id ON lyrics_cache (user_id);
+    CREATE INDEX IF NOT EXISTS idx_lyrics_cache_track_id ON lyrics_cache (track_id);
+    CREATE INDEX IF NOT EXISTS idx_lyrics_cache_title_artist ON lyrics_cache (title, artist);
+    CREATE INDEX IF NOT EXISTS idx_lyrics_cache_normalized_key ON lyrics_cache (normalized_key);
+
     CREATE INDEX IF NOT EXISTS idx_tracks_user_id ON tracks (user_id);
     CREATE INDEX IF NOT EXISTS idx_tracks_id ON tracks (id);
     CREATE INDEX IF NOT EXISTS idx_tracks_title ON tracks (title);
@@ -434,6 +452,20 @@ export async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
     await db.execAsync('ALTER TABLE playlists ADD COLUMN is_imported INTEGER NOT NULL DEFAULT 0;');
   } catch {
     // Column already exists, safe to ignore
+  }
+
+  try {
+    await db.execAsync('ALTER TABLE lyrics_cache ADD COLUMN normalized_key TEXT;');
+  } catch {
+    // Column already exists, safe to ignore
+  }
+
+  try {
+    await db.execAsync('CREATE INDEX IF NOT EXISTS idx_lyrics_cache_normalized_key ON lyrics_cache (normalized_key);');
+    // Remove legacy empty negative-cache entries so existing songs can be fetched when online
+    await db.execAsync("DELETE FROM lyrics_cache WHERE TRIM(COALESCE(raw_lrc, '')) = '';");
+  } catch {
+    // Safe to ignore
   }
 
   // Safe startup cleanup for empty duplicate imported playlists

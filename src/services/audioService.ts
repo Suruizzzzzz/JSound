@@ -28,7 +28,10 @@ let isAudioModeConfigured = false;
 let shouldAutoPlay = true;
 let currentTrackMetadata: AudioMetadata | undefined = undefined;
 let hasSyncedLockScreenForCurrentTrack = false;
+let hasConfirmedLockScreenBind = false;
 let isLockScreenActiveOnPlayer = false;
+let coldStartLockScreenTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSourceReplaceAt = 0;
 let loadRequestId = 0;
 
 // Ensure .remove() / .release() is invoked at most once per native AudioPlayer SharedRef
@@ -193,19 +196,67 @@ function normalizeMetadata(metadata?: AudioMetadata): AudioMetadata | undefined 
   };
 }
 
-function syncLockScreenControls(player: AudioPlayer, metadata?: AudioMetadata): void {
+function clearColdStartLockScreenTimer(): void {
+  if (coldStartLockScreenTimer !== null) {
+    clearTimeout(coldStartLockScreenTimer);
+    coldStartLockScreenTimer = null;
+  }
+}
+
+function syncLockScreenControls(
+  player: AudioPlayer,
+  metadata?: AudioMetadata,
+  options?: { forceActivate?: boolean }
+): void {
   if (isExpoGo || !metadata || !isPlayerUsable(player)) return;
   try {
-    if (!isLockScreenActiveOnPlayer && typeof player.setActiveForLockScreen === 'function') {
+    const shouldActivate =
+      !isLockScreenActiveOnPlayer || Boolean(options?.forceActivate);
+
+    if (shouldActivate && typeof player.setActiveForLockScreen === 'function') {
       player.setActiveForLockScreen(true, metadata, DEFAULT_LOCK_SCREEN_OPTIONS);
       isLockScreenActiveOnPlayer = true;
-    } else if (
+
+      // Cold-start guard: AudioControlsService binds asynchronously on Android; re-sync once if needed
+      if (!hasConfirmedLockScreenBind && coldStartLockScreenTimer === null) {
+        coldStartLockScreenTimer = setTimeout(() => {
+          coldStartLockScreenTimer = null;
+          if (
+            !hasConfirmedLockScreenBind &&
+            player === playerInstance &&
+            isPlayerUsable(player) &&
+            currentTrackMetadata
+          ) {
+            try {
+              player.setActiveForLockScreen(
+                true,
+                currentTrackMetadata,
+                DEFAULT_LOCK_SCREEN_OPTIONS
+              );
+              hasConfirmedLockScreenBind = true;
+            } catch {
+              // Ignore transient cold-start binding error
+            }
+          }
+        }, 450);
+      }
+      return;
+    }
+
+    if (
       typeof (player as unknown as { updateLockScreenMetadata?: (meta: AudioMetadata) => void })
         .updateLockScreenMetadata === 'function'
     ) {
-      (
-        player as unknown as { updateLockScreenMetadata: (meta: AudioMetadata) => void }
-      ).updateLockScreenMetadata(metadata);
+      try {
+        (
+          player as unknown as { updateLockScreenMetadata: (meta: AudioMetadata) => void }
+        ).updateLockScreenMetadata(metadata);
+      } catch {
+        if (typeof player.setActiveForLockScreen === 'function') {
+          player.setActiveForLockScreen(true, metadata, DEFAULT_LOCK_SCREEN_OPTIONS);
+          isLockScreenActiveOnPlayer = true;
+        }
+      }
     } else if (typeof player.setActiveForLockScreen === 'function') {
       player.setActiveForLockScreen(true, metadata, DEFAULT_LOCK_SCREEN_OPTIONS);
       isLockScreenActiveOnPlayer = true;
@@ -216,8 +267,10 @@ function syncLockScreenControls(player: AudioPlayer, metadata?: AudioMetadata): 
 }
 
 function teardownPlayerInstance(): void {
+  clearColdStartLockScreenTimer();
   isLockScreenActiveOnPlayer = false;
   hasSyncedLockScreenForCurrentTrack = false;
+  hasConfirmedLockScreenBind = false;
   removeAllPlayerListeners();
 
   if (playerInstance) {
@@ -245,7 +298,12 @@ function attachPlayerListeners(player: AudioPlayer): void {
         safePlayerPlay(player);
       }
 
-      if (status.playing) {
+      if (
+        status.playing &&
+        status.isLoaded &&
+        !status.isBuffering &&
+        Date.now() - lastSourceReplaceAt >= 120
+      ) {
         shouldAutoPlay = false;
       }
 
@@ -258,7 +316,12 @@ function attachPlayerListeners(player: AudioPlayer): void {
         currentTrackMetadata
       ) {
         hasSyncedLockScreenForCurrentTrack = true;
-        syncLockScreenControls(player, currentTrackMetadata);
+        const needsInitialOptionsReapply = !hasConfirmedLockScreenBind;
+        hasConfirmedLockScreenBind = true;
+        clearColdStartLockScreenTimer();
+        syncLockScreenControls(player, currentTrackMetadata, {
+          forceActivate: needsInitialOptionsReapply,
+        });
       }
 
       try {
@@ -372,9 +435,12 @@ export async function loadAndPlayAudio(
       try {
         attachPlayerListeners(existingPlayer);
         hasSyncedLockScreenForCurrentTrack = false;
+        lastSourceReplaceAt = Date.now();
         existingPlayer.replace(source);
 
-        syncLockScreenControls(existingPlayer, currentTrackMetadata);
+        syncLockScreenControls(existingPlayer, currentTrackMetadata, {
+          forceActivate: !hasConfirmedLockScreenBind,
+        });
 
         if (safePlayerIsLoaded(existingPlayer)) {
           if (safePlayerPlay(existingPlayer)) {
@@ -471,7 +537,9 @@ export function updateAudioMetadata(metadata: AudioMetadata): void {
   const normalized = normalizeMetadata(metadata);
   currentTrackMetadata = normalized;
   if (isExpoGo || !isPlayerUsable(playerInstance) || !normalized) return;
-  syncLockScreenControls(playerInstance, normalized);
+  syncLockScreenControls(playerInstance, normalized, {
+    forceActivate: !hasConfirmedLockScreenBind,
+  });
 }
 
 export function getCurrentPlayer(): AudioPlayer | null {

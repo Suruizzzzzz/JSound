@@ -58,4 +58,19 @@ export interface PlaylistTrack {
   added_at?: string;
 }
 
+export interface SyncedLyricLine {
+  time: number; // in seconds
+  text: string;
+}
+
+export interface LyricsData {
+  trackId: string;
+  title: string;
+  artist: string;
+  lines: SyncedLyricLine[];
+  isSynced: boolean; // true if LRC has timestamps, false if plain text
+  rawLrc: string;
+  fetchedAt: string; // ISO string
+}
+
 export type RepeatMode = 'off' | 'all' | 'one';

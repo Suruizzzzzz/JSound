@@ -13,6 +13,7 @@ import { supabase } from '@/services/supabase';
 import { usePlayerStore } from '@/store/playerStore';
 import { useThemeStore } from '@/store/themeStore';
 import { useAuthStore, isExplicitSignOutInProgress } from '@/store/authStore';
+import { queueBackgroundLyricsPreFetch } from '@/services/lyricsService';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -212,6 +213,7 @@ export default function RootLayout() {
         const tracks = await getAllTracks().catch(() => []);
         if (isMounted) {
           setTracks(tracks);
+          queueBackgroundLyricsPreFetch(tracks);
         }
       } catch (e) {
         console.warn('Initialization error:', e);

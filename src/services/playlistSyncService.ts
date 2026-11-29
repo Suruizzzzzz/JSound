@@ -23,6 +23,7 @@ import {
 } from '@/lib/database';
 import { usePlayerStore } from '@/store/playerStore';
 import { useSyncProgressStore } from '@/store/syncProgressStore';
+import { queueBackgroundLyricsPreFetch } from '@/services/lyricsService';
 
 export type { SharedPlaylistData };
 
@@ -234,6 +235,9 @@ export async function pullTracksFromCloud(userId: string): Promise<Track[]> {
   if (getActiveUserId() === userId) {
     const updatedTracks = await getAllTracks(userId);
     usePlayerStore.getState().setTracks(updatedTracks);
+    queueBackgroundLyricsPreFetch(updatedTracks);
+  } else if (newTracksToSave.length > 0) {
+    queueBackgroundLyricsPreFetch(newTracksToSave);
   }
 
   return newTracksToSave;
@@ -365,6 +369,11 @@ export async function syncPlaylistsToCloud(): Promise<{ success: boolean; error?
 
     // 7. Pull remote tracks metadata into local SQLite
     await pullTracksFromCloud(userId);
+
+    // 7b. Background pre-fetch & auto-cache lyrics for synced tracks while online
+    getAllTracks(userId)
+      .then((tracks) => queueBackgroundLyricsPreFetch(tracks))
+      .catch(() => {});
 
     // 8. Trigger background sequential Auto-Download Sync if enabled
     runAutoDownloadSync(userId).catch((autoErr) => {
@@ -1331,6 +1340,10 @@ export async function importSharedPlaylist(
     }
   });
 
+  if (shared.tracks.length > 0) {
+    queueBackgroundLyricsPreFetch(shared.tracks);
+  }
+
   return localPlaylist;
 }
 
@@ -1487,6 +1500,7 @@ export async function importLibraryBackupJson(
     if (uId === currentActive) {
       const updatedTracks = await getAllTracks(uId);
       usePlayerStore.getState().setTracks(updatedTracks);
+      queueBackgroundLyricsPreFetch(updatedTracks);
     }
 
     return {

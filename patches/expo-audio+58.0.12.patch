@@ -66,11 +66,31 @@ index fb2d0b5..b608fce 100644
    }
  
    companion object {
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
+index 7ac4a57..a9db4cd 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
+@@ -61,10 +61,11 @@ interface LockScreenPlayable : Playable {
+       val serviceBinder = serviceConnection.playbackServiceBinder
+       if (serviceBinder != null && serviceConnection.bindingState == ServiceBindingState.BOUND) {
+         serviceBinder.service.setPlayableMetadata(this, metadata)
+-      } else {
+-        appContext?.jsLogger?.warn(
+-          getPlaybackServiceErrorMessage("Cannot update lock screen metadata - service not connected")
+-        )
++      } else if (
++        serviceConnection.bindingState == ServiceBindingState.UNBOUND ||
++        serviceConnection.bindingState == ServiceBindingState.FAILED
++      ) {
++        serviceConnection.bindWithService()
+       }
+     }
+   }
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 53c36f7..bd4c124 100644
+index 53c36f7..1689f65 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-@@ -419,11 +419,71 @@ class AudioControlsService : MediaSessionService() {
+@@ -419,13 +419,92 @@ class AudioControlsService : MediaSessionService() {
          seekTo((currentPosition - backwardMs).coerceAtLeast(0))
        }
  
@@ -141,8 +161,29 @@ index 53c36f7..bd4c124 100644
 +        }
          return commands.build()
        }
++
++      override fun isCommandAvailable(command: Int): Boolean {
++        if (isLive && command == Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) {
++          return false
++        }
++        if (
++          playable.supportsNextTrack &&
++          (command == Player.COMMAND_SEEK_TO_NEXT || command == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
++        ) {
++          return true
++        }
++        if (
++          playable.supportsPreviousTrack &&
++          (command == Player.COMMAND_SEEK_TO_PREVIOUS || command == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
++        ) {
++          return true
++        }
++        return super.isCommandAvailable(command)
++      }
      }
-@@ -450,34 +510,41 @@ class AudioControlsService : MediaSessionService() {
+   }
+ 
+@@ -450,34 +529,41 @@ class AudioControlsService : MediaSessionService() {
        sessionMetadataPlayer = null
  
        appContext?.mainQueue?.launch {
@@ -207,7 +248,7 @@ index 53c36f7..bd4c124 100644
        }
      } else {
        clearSessionInternal()
-@@ -525,35 +592,65 @@ class AudioControlsService : MediaSessionService() {
+@@ -525,35 +611,69 @@ class AudioControlsService : MediaSessionService() {
      metadata: Metadata?,
      options: AudioLockScreenOptions?
    ) {
@@ -216,6 +257,10 @@ index 53c36f7..bd4c124 100644
 +      val needsSessionRebuild =
 +        mediaSession == null ||
 +        currentOptions?.isLiveStream != effectiveOptions?.isLiveStream ||
++        currentOptions?.showNextTrack != effectiveOptions?.showNextTrack ||
++        currentOptions?.showPreviousTrack != effectiveOptions?.showPreviousTrack ||
++        currentOptions?.showSeekForward != effectiveOptions?.showSeekForward ||
++        currentOptions?.showSeekBackward != effectiveOptions?.showSeekBackward ||
 +        currentOptions?.seekForwardIntervalSeconds != effectiveOptions?.seekForwardIntervalSeconds ||
 +        currentOptions?.seekBackwardIntervalSeconds != effectiveOptions?.seekBackwardIntervalSeconds
 +
@@ -292,7 +337,7 @@ index 53c36f7..bd4c124 100644
      }
    }
  
-@@ -576,11 +673,17 @@ class AudioControlsService : MediaSessionService() {
+@@ -576,11 +696,17 @@ class AudioControlsService : MediaSessionService() {
    }
  
    fun nextTrack() {
@@ -312,3 +357,60 @@ index 53c36f7..bd4c124 100644
    }
  
    fun supportsNextTrack(): Boolean {
+diff --git a/node_modules/expo-audio/build/AudioModule.types.d.ts b/node_modules/expo-audio/build/AudioModule.types.d.ts
+index 0d63c9b..47476cb 100644
+--- a/node_modules/expo-audio/build/AudioModule.types.d.ts
++++ b/node_modules/expo-audio/build/AudioModule.types.d.ts
+@@ -222,6 +222,10 @@ export type AudioEvents = {
+     playbackStatusUpdate(status: AudioStatus): void;
+     /** Fired when audio sampling is enabled and new sample data is available. */
+     audioSampleUpdate(data: AudioSample): void;
++    /** Fired when the user taps Next Track on lockscreen or notification media controls. */
++    nextTrack(): void;
++    /** Fired when the user taps Previous Track on lockscreen or notification media controls. */
++    previousTrack(): void;
+ };
+ export declare class AudioRecorder extends SharedObject<RecordingEvents> {
+     /**
+diff --git a/node_modules/expo-audio/ios/AudioPlayer.swift b/node_modules/expo-audio/ios/AudioPlayer.swift
+index 0f68a52..20831d8 100644
+--- a/node_modules/expo-audio/ios/AudioPlayer.swift
++++ b/node_modules/expo-audio/ios/AudioPlayer.swift
+@@ -82,6 +82,22 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+     ref
+   }
+ 
++  var supportsNextTrack: Bool {
++    lockScreenOptions?.showNextTrack ?? false
++  }
++
++  var supportsPreviousTrack: Bool {
++    lockScreenOptions?.showPreviousTrack ?? false
++  }
++
++  func nextTrack() {
++    self.emit(event: "nextTrack", payload: [:])
++  }
++
++  func previousTrack() {
++    self.emit(event: "previousTrack", payload: [:])
++  }
++
+   var currentOffsetFromLive: Double? {
+     // currentDate() blocks until the item has loaded, and a still-loading item looks live too.
+     guard let item = ref.currentItem, item.status == .readyToPlay, item.duration.isIndefinite,
+diff --git a/node_modules/expo-audio/src/AudioModule.types.ts b/node_modules/expo-audio/src/AudioModule.types.ts
+index 3194a8e..8a6495b 100644
+--- a/node_modules/expo-audio/src/AudioModule.types.ts
++++ b/node_modules/expo-audio/src/AudioModule.types.ts
+@@ -281,6 +281,10 @@ export type AudioEvents = {
+   playbackStatusUpdate(status: AudioStatus): void;
+   /** Fired when audio sampling is enabled and new sample data is available. */
+   audioSampleUpdate(data: AudioSample): void;
++  /** Fired when the user taps Next Track on lockscreen or notification media controls. */
++  nextTrack(): void;
++  /** Fired when the user taps Previous Track on lockscreen or notification media controls. */
++  previousTrack(): void;
+ };
+ 
+ export declare class AudioRecorder extends SharedObject<RecordingEvents> {

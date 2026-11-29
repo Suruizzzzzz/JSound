@@ -3,11 +3,14 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { getActiveUserId } from '@/lib/database';
 import { saveTracks, getAllTracks, normalizeLocalFileUri } from '@/repositories/trackRepository';
+import { queueBackgroundLyricsPreFetch } from '@/services/lyricsService';
 import { Track } from '@/types/music';
 
 function parseArtistAndTitle(filename: string): { title: string; artist: string } {
   // 1. Strip common audio file extensions
-  let cleanName = filename.replace(/\.(mp3|m4a|wav|flac|aac|ogg|wma|alac|aiff)$/i, '').trim();
+  let cleanName = filename
+    .replace(/\.(mp3|m4a|wav|flac|aac|ogg|wma|alac|aiff|opus|webm|mp4)$/i, '')
+    .trim();
 
   // 2. Strip web downloader prefixes and domain tags (e.g. y2mate.com -, [ytshorts.savetube.me], etc.)
   cleanName = cleanName
@@ -19,9 +22,15 @@ function parseArtistAndTitle(filename: string): { title: string; artist: string 
     .replace(/^[-_.\s]+|[-_.\s]+$/g, '')
     .trim();
 
-  // 3. If formatted as "Artist - Title"
-  if (cleanName.includes(' - ')) {
-    const parts = cleanName.split(' - ');
+  // 3. Strip leading track numbers (e.g. "01. ", "01 - ", "01) ", "[01] ") before splitting Artist - Title
+  cleanName = cleanName
+    .replace(/^(?:\[\d{1,3}\]|\d{1,2}-\d{1,2}\s*[-.)]?|\d{1,3}\s*(?:\.|-\s+|\)))[\s_-]*/, '')
+    .trim();
+
+  // 4. If formatted as "Artist - Title"
+  const dashNormalized = cleanName.replace(/\s+[–—]\s+/g, ' - ');
+  if (dashNormalized.includes(' - ')) {
+    const parts = dashNormalized.split(' - ');
     const artist = parts[0].trim();
     const title = parts.slice(1).join(' - ').trim();
     if (artist && title) {
@@ -87,7 +96,9 @@ export async function scanLocalMusic(userId: string = getActiveUserId()): Promis
     await saveTracks(tracks);
   }
 
-  return getAllTracks(userId);
+  const allTracks = await getAllTracks(userId);
+  queueBackgroundLyricsPreFetch(allTracks);
+  return allTracks;
 }
 
 export async function pickAndImportAudioFiles(userId: string = getActiveUserId()): Promise<Track[]> {
@@ -167,5 +178,7 @@ export async function pickAndImportAudioFiles(userId: string = getActiveUserId()
     await saveTracks(tracks, userId);
   }
 
-  return getAllTracks(userId);
+  const allTracks = await getAllTracks(userId);
+  queueBackgroundLyricsPreFetch(allTracks);
+  return allTracks;
 }
