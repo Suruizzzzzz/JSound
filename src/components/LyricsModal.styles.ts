@@ -32,7 +32,7 @@ export const createStyles = (theme: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: 16,
-      paddingTop: 12,
+      paddingTop: 24,
       paddingBottom: 16,
       zIndex: 10,
     },

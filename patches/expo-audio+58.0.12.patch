@@ -87,10 +87,18 @@ index 7ac4a57..a9db4cd 100644
      }
    }
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 53c36f7..1689f65 100644
+index 53c36f7..d1978fc 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-@@ -419,13 +419,92 @@ class AudioControlsService : MediaSessionService() {
+@@ -17,6 +17,7 @@ import androidx.annotation.OptIn
+ import androidx.core.app.NotificationCompat
+ import androidx.media3.common.ForwardingPlayer
+ import androidx.media3.common.Player
++import androidx.media3.common.Timeline
+ import androidx.media3.common.util.UnstableApi
+ import androidx.media3.session.CommandButton
+ import androidx.media3.session.MediaSession
+@@ -419,13 +420,92 @@ class AudioControlsService : MediaSessionService() {
          seekTo((currentPosition - backwardMs).coerceAtLeast(0))
        }
  
@@ -183,7 +191,7 @@ index 53c36f7..1689f65 100644
      }
    }
  
-@@ -450,34 +529,41 @@ class AudioControlsService : MediaSessionService() {
+@@ -450,34 +530,42 @@ class AudioControlsService : MediaSessionService() {
        sessionMetadataPlayer = null
  
        appContext?.mainQueue?.launch {
@@ -228,6 +236,7 @@ index 53c36f7..1689f65 100644
 +          addSession(session)
 +          mediaSession = session
 +          sessionMetadataPlayer = sessionPlayer
++          sessionPlayer.syncSessionState()
  
 -        updateSessionCustomLayout(playable.player.isPlaying)
 +          updateSessionCustomLayout(playable.player.isPlaying)
@@ -248,7 +257,20 @@ index 53c36f7..1689f65 100644
        }
      } else {
        clearSessionInternal()
-@@ -525,35 +611,69 @@ class AudioControlsService : MediaSessionService() {
+@@ -485,7 +573,11 @@ class AudioControlsService : MediaSessionService() {
+   }
+ 
+   private fun updateMetadataInternal(playable: LockScreenPlayable, metadata: Metadata?) {
+-    if (playable != currentPlayable || metadata == currentMetadata) {
++    if (playable != currentPlayable) {
++      return
++    }
++    if (metadata == currentMetadata) {
++      sessionMetadataPlayer?.updateMetadata(metadata)
+       return
+     }
+     currentMetadata = metadata
+@@ -525,35 +617,73 @@ class AudioControlsService : MediaSessionService() {
      metadata: Metadata?,
      options: AudioLockScreenOptions?
    ) {
@@ -279,6 +301,9 @@ index 53c36f7..1689f65 100644
 +        sessionMetadataPlayer?.updateMetadata(metadata)
 +        appContext?.mainQueue?.launch {
 +          try {
++            if (playable.player.playbackState == Player.STATE_READY) {
++              sessionMetadataPlayer?.syncSessionState()
++            }
 +            updateSessionCustomLayout(playable.player.isPlaying)
 +            postOrStartForegroundNotification(startInForeground = false)
 +          } catch (_: Exception) {
@@ -322,6 +347,7 @@ index 53c36f7..1689f65 100644
 +          addSession(session)
 +          mediaSession = session
 +          sessionMetadataPlayer = sessionPlayer
++          sessionPlayer.syncSessionState()
  
 -        updateSessionCustomLayout(playable.player.isPlaying)
 -        postOrStartForegroundNotification(startInForeground = false)
@@ -337,7 +363,7 @@ index 53c36f7..1689f65 100644
      }
    }
  
-@@ -576,11 +696,17 @@ class AudioControlsService : MediaSessionService() {
+@@ -576,11 +706,17 @@ class AudioControlsService : MediaSessionService() {
    }
  
    fun nextTrack() {
@@ -357,6 +383,116 @@ index 53c36f7..1689f65 100644
    }
  
    fun supportsNextTrack(): Boolean {
+@@ -665,8 +801,17 @@ class AudioControlsService : MediaSessionService() {
+       }
+ 
+       override fun onPlaybackStateChanged(playbackState: Int) {
++        if (playbackState == Player.STATE_READY) {
++          sessionMetadataPlayer?.syncSessionState()
++        }
+         postOrStartForegroundNotification(startInForeground = false)
+       }
++
++      override fun onTimelineChanged(timeline: Timeline, reason: Int) {
++        if (playable.player.playbackState == Player.STATE_READY) {
++          sessionMetadataPlayer?.updateMetadata(currentMetadata)
++        }
++      }
+     }
+     playbackListener = listener
+     playable.player.addListener(listener)
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+index 18203a3..fcac60b 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+@@ -3,6 +3,7 @@ package expo.modules.audio.service
+ import android.os.Handler
+ import android.os.Looper
+ import androidx.core.net.toUri
++import androidx.media3.common.C
+ import androidx.media3.common.FlagSet
+ import androidx.media3.common.ForwardingPlayer
+ import androidx.media3.common.MediaMetadata
+@@ -38,6 +39,12 @@ internal class MetadataInjectingPlayer(
+ 
+   override fun getMediaMetadata(): MediaMetadata {
+     val metadata = injectedMetadata
++    val rawDuration = duration
++    val durationMs = if (!isCurrentMediaItemLive && rawDuration != C.TIME_UNSET && rawDuration > 0L) {
++      rawDuration
++    } else {
++      null
++    }
+     return super.getMediaMetadata()
+       .buildUpon()
+       .setTitle(metadata?.title)
+@@ -45,12 +52,13 @@ internal class MetadataInjectingPlayer(
+       .setAlbumTitle(metadata?.albumTitle)
+       .setArtworkUri(metadata?.artworkUrl?.toString()?.toUri())
+       .setArtworkData(null, null)
++      .setDurationMs(durationMs)
+       .build()
+   }
+ 
+-  fun updateMetadata(metadata: Metadata?) {
++  fun updateMetadata(metadata: Metadata?, force: Boolean = false) {
+     if (Looper.myLooper() != applicationLooper) {
+-      handler.post { updateMetadata(metadata) }
++      handler.post { updateMetadata(metadata, force) }
+       return
+     }
+ 
+@@ -58,7 +66,7 @@ internal class MetadataInjectingPlayer(
+     injectedMetadata = metadata
+     val newMetadata = mediaMetadata
+ 
+-    if (previousMetadata == newMetadata) {
++    if (!force && previousMetadata == newMetadata) {
+       return
+     }
+ 
+@@ -79,6 +87,41 @@ internal class MetadataInjectingPlayer(
+     }
+   }
+ 
++  fun syncSessionState() {
++    if (Looper.myLooper() != applicationLooper) {
++      handler.post { syncSessionState() }
++      return
++    }
++
++    val currentListeners = synchronized(listeners) {
++      listeners.keys.toList()
++    }
++    if (currentListeners.isEmpty()) {
++      return
++    }
++
++    val metadata = mediaMetadata
++    val timeline = currentTimeline
++    val state = playbackState
++    val playing = isPlaying
++    val events = Player.Events(
++      FlagSet.Builder()
++        .add(Player.EVENT_MEDIA_METADATA_CHANGED)
++        .add(Player.EVENT_TIMELINE_CHANGED)
++        .add(Player.EVENT_PLAYBACK_STATE_CHANGED)
++        .add(Player.EVENT_IS_PLAYING_CHANGED)
++        .build()
++    )
++
++    currentListeners.forEach { listener ->
++      listener.onMediaMetadataChanged(metadata)
++      listener.onTimelineChanged(timeline, Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
++      listener.onPlaybackStateChanged(state)
++      listener.onIsPlayingChanged(playing)
++      listener.onEvents(this, events)
++    }
++  }
++
+   private inner class MetadataForwardingListener(
+     private val listener: Player.Listener
+   ) : Player.Listener by listener {
 diff --git a/node_modules/expo-audio/build/AudioModule.types.d.ts b/node_modules/expo-audio/build/AudioModule.types.d.ts
 index 0d63c9b..47476cb 100644
 --- a/node_modules/expo-audio/build/AudioModule.types.d.ts

@@ -317,8 +317,9 @@ function attachPlayerListeners(player: AudioPlayer): void {
       ) {
         hasSyncedLockScreenForCurrentTrack = true;
         const needsInitialOptionsReapply = !hasConfirmedLockScreenBind;
-        hasConfirmedLockScreenBind = true;
-        clearColdStartLockScreenTimer();
+        if (!needsInitialOptionsReapply) {
+          clearColdStartLockScreenTimer();
+        }
         syncLockScreenControls(player, currentTrackMetadata, {
           forceActivate: needsInitialOptionsReapply,
         });

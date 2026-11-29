@@ -6,9 +6,9 @@ import {
   TouchableOpacity,
   Image,
   ScrollView,
-  SafeAreaView,
   Platform,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -27,7 +27,6 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
   const position = usePlayerStore((state) => state.position);
   const duration = usePlayerStore((state) => state.duration);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
-  const isBuffering = usePlayerStore((state) => state.isBuffering);
   const currentLyrics = usePlayerStore((state) => state.currentLyrics);
   const activeLineIndex = usePlayerStore((state) => state.activeLineIndex);
   const isLyricsLoading = usePlayerStore((state) => state.isLyricsLoading);
@@ -40,12 +39,18 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
 
   const theme = useThemeStore((state) => state.theme);
   const mode = useThemeStore((state) => state.mode);
+  const insets = useSafeAreaInsets();
 
   const styles = useMemo(() => createStyles(theme), [theme]);
 
-  // Scroll view ref for auto-scroll
-  const scrollViewRef = useRef<any>(null);
-  const lyricsContainerRef = useRef<any>(null);
+  // Scroll view ref and layout measurements for accurate auto-centering
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const rowLayoutsRef = useRef<Record<number, { y: number; height: number }>>({});
+  const lyricsContentYRef = useRef(0);
+  const scrollViewportHeightRef = useRef(0);
+  const scrollContentHeightRef = useRef(0);
+  const isUserScrollingRef = useRef(false);
+  const userScrollResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Local seeking state for slider
   const [isLocalSeeking, setIsLocalSeeking] = useState(false);
@@ -60,29 +65,77 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
     [mode]
   );
 
-  // Auto-scroll to active line when it changes
-  const scrollToActiveLine = useCallback(() => {
-    if (!currentLyrics?.lines.length || !scrollViewRef.current || !lyricsContainerRef.current) {
-      return;
+  const clearUserScrollTimer = useCallback(() => {
+    if (userScrollResetTimerRef.current !== null) {
+      clearTimeout(userScrollResetTimerRef.current);
+      userScrollResetTimerRef.current = null;
     }
+  }, []);
 
-    const activeIndex = getActiveLineIndex(currentLyrics.lines, position);
+  // Center the active lyric row vertically inside the ScrollView viewport
+  const centerOnLine = useCallback(
+    (index: number, animated = true) => {
+      if (
+        !visible ||
+        index < 0 ||
+        !scrollViewRef.current ||
+        !currentLyrics?.isSynced ||
+        isUserScrollingRef.current ||
+        isLocalSeeking
+      ) {
+        return;
+      }
 
-    if (activeIndex !== activeLineIndex && activeIndex >= 0) {
-      setActiveLineIndex(activeIndex);
+      const rowLayout = rowLayoutsRef.current[index];
+      const viewportHeight = scrollViewportHeightRef.current;
+      if (!rowLayout || viewportHeight <= 0) {
+        return;
+      }
 
-      // Smoothly scroll to center the active line
-      // Since we have top padding in scrollContent, we can calculate based on line index
-      // lineHeight = lyricText lineHeight (28) + lyricLine vertical padding (6*2) = 40
-      const lineHeight = 40;
-      const targetOffset = activeIndex * lineHeight;
+      const rowCenterY = lyricsContentYRef.current + rowLayout.y + rowLayout.height / 2;
+      const rawTargetY = rowCenterY - viewportHeight / 2;
+      const maxScrollY =
+        scrollContentHeightRef.current > viewportHeight
+          ? scrollContentHeightRef.current - viewportHeight
+          : Math.max(0, rawTargetY);
+      const targetY = Math.min(Math.max(0, rawTargetY), maxScrollY);
 
       scrollViewRef.current.scrollTo({
-        y: targetOffset,
-        animated: true,
+        y: targetY,
+        animated,
       });
+    },
+    [visible, currentLyrics?.isSynced, isLocalSeeking]
+  );
+
+  const scheduleResumeAutoCenter = useCallback(() => {
+    clearUserScrollTimer();
+    userScrollResetTimerRef.current = setTimeout(() => {
+      userScrollResetTimerRef.current = null;
+      isUserScrollingRef.current = false;
+      const latestIndex = usePlayerStore.getState().activeLineIndex;
+      if (latestIndex >= 0) {
+        centerOnLine(latestIndex, true);
+      }
+    }, 2500);
+  }, [clearUserScrollTimer, centerOnLine]);
+
+  // Reset cached row measurements when track or lyrics change
+  useEffect(() => {
+    rowLayoutsRef.current = {};
+    lyricsContentYRef.current = 0;
+  }, [currentTrack?.id, currentLyrics]);
+
+  // Reset user scroll state when modal closes or unmounts
+  useEffect(() => {
+    if (!visible) {
+      isUserScrollingRef.current = false;
+      clearUserScrollTimer();
     }
-  }, [currentLyrics, position, activeLineIndex, setActiveLineIndex]);
+    return () => {
+      clearUserScrollTimer();
+    };
+  }, [visible, clearUserScrollTimer]);
 
   // Fetch lyrics if missing when modal becomes visible or track changes
   useEffect(() => {
@@ -97,24 +150,24 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
     }
   }, [visible, currentTrack, currentLyrics, isLyricsLoading]);
 
-  // Trigger scroll when position changes during playback
-  useEffect(() => {
-    if (isPlaying && !isBuffering && currentLyrics?.isSynced && !isLocalSeeking) {
-      scrollToActiveLine();
-    }
-  }, [position, isPlaying, isBuffering, currentLyrics?.isSynced, scrollToActiveLine, isLocalSeeking]);
-
-  // Also update active line index on position change for highlighting
+  // Update active line index on position or lyrics change
   useEffect(() => {
     if (currentLyrics?.isSynced && currentLyrics.lines.length > 0) {
       const newActiveIndex = getActiveLineIndex(currentLyrics.lines, position);
       if (newActiveIndex !== activeLineIndex) {
         setActiveLineIndex(newActiveIndex);
       }
-    } else {
+    } else if (activeLineIndex !== -1) {
       setActiveLineIndex(-1);
     }
   }, [position, currentLyrics, activeLineIndex, setActiveLineIndex]);
+
+  // Auto-center whenever activeLineIndex changes or the modal opens
+  useEffect(() => {
+    if (visible && currentLyrics?.isSynced && activeLineIndex >= 0) {
+      centerOnLine(activeLineIndex, true);
+    }
+  }, [visible, currentLyrics, activeLineIndex, centerOnLine]);
 
   if (!currentTrack) {
     return null;
@@ -142,8 +195,21 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
       <TouchableOpacity
         key={index}
         style={styles.lyricLine}
+        onLayout={(e) => {
+          const { y, height } = e.nativeEvent.layout;
+          rowLayoutsRef.current[index] = { y, height };
+          if (
+            visible &&
+            currentLyrics?.isSynced &&
+            index === usePlayerStore.getState().activeLineIndex
+          ) {
+            centerOnLine(index, true);
+          }
+        }}
         onPress={() => {
           if (currentLyrics?.isSynced && line.time >= 0) {
+            isUserScrollingRef.current = false;
+            clearUserScrollTimer();
             seekTo(line.time);
           }
         }}
@@ -175,7 +241,7 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
       presentationStyle="fullScreen"
       onRequestClose={onClose}
     >
-      <SafeAreaView style={styles.container}>
+      <View style={styles.container}>
         <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
 
         {/* Subtle Cat Logo Background Watermark */}
@@ -188,7 +254,16 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
         </View>
 
         {/* Top Bar: Artwork + Title/Artist on left, Close Button on right */}
-        <View style={styles.topBar}>
+        <View
+          style={[
+            styles.topBar,
+            {
+              paddingTop: Math.max(insets.top, 16) + 8,
+              paddingLeft: Math.max(insets.left, 16),
+              paddingRight: Math.max(insets.right, 16),
+            },
+          ]}
+        >
           {/* Track Info */}
           <View style={styles.trackInfo}>
             {currentTrack.local_artwork_uri ? (
@@ -248,8 +323,41 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
               bounces={true}
               alwaysBounceVertical={true}
               overScrollMode={Platform.OS === 'android' ? 'always' : 'auto'}
+              onLayout={(e) => {
+                scrollViewportHeightRef.current = e.nativeEvent.layout.height;
+                const currentActive = usePlayerStore.getState().activeLineIndex;
+                if (visible && currentLyrics?.isSynced && currentActive >= 0) {
+                  centerOnLine(currentActive, false);
+                }
+              }}
+              onContentSizeChange={(_, contentHeight) => {
+                scrollContentHeightRef.current = contentHeight;
+                const currentActive = usePlayerStore.getState().activeLineIndex;
+                if (visible && currentLyrics?.isSynced && currentActive >= 0) {
+                  centerOnLine(currentActive, false);
+                }
+              }}
+              onScrollBeginDrag={() => {
+                isUserScrollingRef.current = true;
+                clearUserScrollTimer();
+              }}
+              onScrollEndDrag={() => {
+                scheduleResumeAutoCenter();
+              }}
+              onMomentumScrollEnd={() => {
+                scheduleResumeAutoCenter();
+              }}
             >
-              <View ref={lyricsContainerRef} style={styles.lyricsContent}>
+              <View
+                style={styles.lyricsContent}
+                onLayout={(e) => {
+                  lyricsContentYRef.current = e.nativeEvent.layout.y;
+                  const currentActive = usePlayerStore.getState().activeLineIndex;
+                  if (visible && currentLyrics?.isSynced && currentActive >= 0) {
+                    centerOnLine(currentActive, false);
+                  }
+                }}
+              >
                 {currentLyrics.lines.map(renderLyricLine)}
               </View>
 
@@ -261,7 +369,16 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
         </View>
 
         {/* Bottom Playback Controls */}
-        <View style={styles.bottomControls}>
+        <View
+          style={[
+            styles.bottomControls,
+            {
+              paddingBottom: Math.max(insets.bottom + 16, 32),
+              paddingLeft: Math.max(insets.left, 24),
+              paddingRight: Math.max(insets.right, 24),
+            },
+          ]}
+        >
           <View style={styles.controlsRow}>
             {/* Previous */}
             <TouchableOpacity
@@ -333,7 +450,7 @@ export default function LyricsModal({ visible, onClose }: LyricsModalProps) {
             </Text>
           </View>
         </View>
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 }
