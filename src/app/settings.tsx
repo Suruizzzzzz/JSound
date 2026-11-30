@@ -7,6 +7,8 @@ import { useThemeStore } from "@/store/themeStore";
 import { useGuideStore } from "@/store/guideStore";
 import { createStyles } from "@/styles/settings.styles";
 import { Ionicons } from "@expo/vector-icons";
+import { getWatermarkColor, ThemeFlavorId } from "@/constants/theme";
+import { THEME_FLAVORS, getThemeFlavorById } from "@/constants/themes";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -24,7 +26,9 @@ export default function SettingsScreen() {
   const router = useRouter();
   const theme = useThemeStore((state) => state.theme);
   const mode = useThemeStore((state) => state.mode);
+  const flavor = useThemeStore((state) => state.flavor);
   const setThemeMode = useThemeStore((state) => state.setThemeMode);
+  const setThemeFlavor = useThemeStore((state) => state.setThemeFlavor);
   const styles = useMemo(() => createStyles(theme), [theme]);
 
   const [segmentAnim] = useState(() => new Animated.Value(mode === "dark" ? 1 : 0));
@@ -70,13 +74,10 @@ export default function SettingsScreen() {
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
 
-  // Theme-adaptive watermark
-  const logoSource = useMemo(
-    () =>
-      mode === "dark"
-        ? require("@/assets/images/logo-dark.png")
-        : require("@/assets/images/logo-light.png"),
-    [mode],
+  // Theme-adaptive watermark (monochrome cat logo - flavor independent)
+  const watermarkColor = useMemo(
+    () => getWatermarkColor(mode),
+    [mode]
   );
 
   const handleImport = async () => {
@@ -120,11 +121,11 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
-      {/* Subtle Background Watermark */}
+      {/* Subtle Background Watermark (monochrome cat logo - flavor independent) */}
       <View style={styles.watermarkContainer} pointerEvents="none">
         <Image
-          source={logoSource}
-          style={styles.watermarkImage}
+          source={require("@/assets/images/logo-light.png")}
+          style={[styles.watermarkImage, { tintColor: watermarkColor }]}
           resizeMode="contain"
         />
       </View>
@@ -227,6 +228,47 @@ export default function SettingsScreen() {
                   Dark
                 </Text>
               </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Theme Flavor Pills - Wrapping Grid */}
+          <View style={styles.flavorSection}>
+            <View style={styles.flavorGridContent}>
+              {THEME_FLAVORS.map((flavorOption) => {
+                const isSelected = flavor === flavorOption.id;
+                const flavorInfo = getThemeFlavorById(flavorOption.id);
+                const accentColor = flavorInfo
+                  ? mode === 'dark'
+                    ? flavorInfo.dark.accent
+                    : flavorInfo.light.accent
+                  : theme.primary;
+                return (
+                  <TouchableOpacity
+                    key={flavorOption.id}
+                    style={[
+                      styles.flavorPill,
+                      isSelected && styles.flavorPillActive,
+                    ]}
+                    onPress={() => setThemeFlavor(flavorOption.id as ThemeFlavorId)}
+                    activeOpacity={0.8}
+                  >
+                    <View
+                      style={[
+                        styles.flavorPillColorDot,
+                        { backgroundColor: accentColor },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.flavorPillText,
+                        isSelected && styles.flavorPillTextActive,
+                      ]}
+                    >
+                      {flavorOption.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
           </View>
         </View>

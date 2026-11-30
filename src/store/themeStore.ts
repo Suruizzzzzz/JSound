@@ -1,45 +1,64 @@
 import { create } from 'zustand';
 import { LayoutAnimation, Platform, UIManager } from 'react-native';
-import { ThemeColors, ThemeMode, Themes } from '@/constants/theme';
+import { ThemeColors, ThemeMode, getThemeColors, ThemeFlavorId } from '@/constants/theme';
+import { THEME_FLAVORS } from '@/constants/themes';
 import { getSetting, setSetting } from '@/lib/database';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
+const defaultThemeMode: ThemeMode = 'dark';
+const defaultThemeFlavor: ThemeFlavorId = 'default';
+
 interface ThemeState {
   mode: ThemeMode;
+  flavor: ThemeFlavorId;
   theme: ThemeColors;
   isLoaded: boolean;
   initTheme: () => Promise<void>;
   toggleTheme: () => void;
   setThemeMode: (mode: ThemeMode) => void;
+  setThemeFlavor: (flavor: ThemeFlavorId) => void;
 }
 
-const defaultThemeMode: ThemeMode = 'dark';
+function buildTheme(mode: ThemeMode, flavor: ThemeFlavorId): ThemeColors {
+  return getThemeColors(flavor, mode);
+}
 
 export const useThemeStore = create<ThemeState>((set, get) => ({
   mode: defaultThemeMode,
-  theme: Themes[defaultThemeMode],
+  flavor: defaultThemeFlavor,
+  theme: buildTheme(defaultThemeMode, defaultThemeFlavor),
   isLoaded: false,
 
   initTheme: async () => {
     try {
-      const savedMode = await getSetting('theme_mode');
-      if (savedMode === 'light' || savedMode === 'dark') {
-        set({
-          mode: savedMode,
-          theme: Themes[savedMode],
-          isLoaded: true,
-        });
-        return;
-      }
+      const [savedMode, savedFlavor] = await Promise.all([
+        getSetting('theme_mode'),
+        getSetting('theme_flavor'),
+      ]);
+
+      const mode = (savedMode === 'light' || savedMode === 'dark') ? savedMode : defaultThemeMode;
+      const validFlavorIds = THEME_FLAVORS.map(f => f.id);
+      const flavor = (savedFlavor && validFlavorIds.includes(savedFlavor as ThemeFlavorId))
+        ? (savedFlavor as ThemeFlavorId)
+        : defaultThemeFlavor;
+
+      set({
+        mode,
+        flavor,
+        theme: buildTheme(mode, flavor),
+        isLoaded: true,
+      });
+      return;
     } catch (e) {
-      console.warn('Failed to load saved theme mode:', e);
+      console.warn('Failed to load saved theme:', e);
     }
     set({
       mode: defaultThemeMode,
-      theme: Themes[defaultThemeMode],
+      flavor: defaultThemeFlavor,
+      theme: buildTheme(defaultThemeMode, defaultThemeFlavor),
       isLoaded: true,
     });
   },
@@ -52,6 +71,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
 
   setThemeMode: (mode: ThemeMode) => {
     const currentMode = get().mode;
+    const currentFlavor = get().flavor;
     if (currentMode === mode) {
       return;
     }
@@ -70,11 +90,40 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
 
     set({
       mode,
-      theme: Themes[mode],
+      theme: buildTheme(mode, currentFlavor),
     });
 
     setSetting('theme_mode', mode).catch((e) => {
-      console.warn('Failed to persist theme:', e);
+      console.warn('Failed to persist theme mode:', e);
+    });
+  },
+
+  setThemeFlavor: (flavor: ThemeFlavorId) => {
+    const currentFlavor = get().flavor;
+    const currentMode = get().mode;
+    if (currentFlavor === flavor) {
+      return;
+    }
+
+    try {
+      LayoutAnimation.configureNext(
+        LayoutAnimation.create(
+          180,
+          LayoutAnimation.Types.easeInEaseOut,
+          LayoutAnimation.Properties.opacity
+        )
+      );
+    } catch (e) {
+      console.warn('LayoutAnimation error on flavor change:', e);
+    }
+
+    set({
+      flavor,
+      theme: buildTheme(currentMode, flavor),
+    });
+
+    setSetting('theme_flavor', flavor).catch((e) => {
+      console.warn('Failed to persist theme flavor:', e);
     });
   },
 }));

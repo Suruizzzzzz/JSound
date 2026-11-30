@@ -184,4 +184,44 @@ export const createStyles = (theme: ThemeColors) =>
       marginTop: 32,
       letterSpacing: 0.5,
     },
+    flavorSection: {
+      marginTop: 12,
+    },
+    flavorGridContent: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      paddingHorizontal: 4,
+      paddingVertical: 4,
+    },
+    flavorPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 18,
+      backgroundColor: theme.surfaceElevated,
+      borderColor: theme.border,
+      borderWidth: 1,
+      minWidth: '45%',
+    },
+    flavorPillActive: {
+      backgroundColor: theme.primary,
+      borderColor: theme.primary,
+    },
+    flavorPillColorDot: {
+      width: 10,
+      height: 10,
+      borderRadius: 5,
+    },
+    flavorPillText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.textSecondary,
+    },
+    flavorPillTextActive: {
+      color: theme.onPrimary,
+      fontWeight: '700',
+    },
   });

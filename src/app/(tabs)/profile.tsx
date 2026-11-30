@@ -23,6 +23,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useThemeStore } from '@/store/themeStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { useAuthStore } from '@/store/authStore';
+import { getWatermarkColor } from '@/constants/theme';
 import { getSetting, setSetting, getAllPlaylists, getDatabase } from '@/lib/database';
 import {
   runAutoDownloadSync,
@@ -152,12 +153,9 @@ export default function ProfileScreen() {
     }
   };
 
-  // Theme-adaptive logo
-  const logoSource = useMemo(
-    () =>
-      mode === 'dark'
-        ? require('@/assets/images/logo-dark.png')
-        : require('@/assets/images/logo-light.png'),
+  // Theme-adaptive watermark (monochrome cat logo - flavor independent)
+  const watermarkColor = useMemo(
+    () => getWatermarkColor(mode),
     [mode]
   );
 
@@ -335,11 +333,11 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      {/* Subtle Cat Logo Background Watermark */}
+      {/* Subtle Cat Logo Background Watermark (monochrome - flavor independent) */}
       <View style={styles.watermarkContainer} pointerEvents="none">
         <Image
-          source={logoSource}
-          style={styles.watermarkImage}
+          source={require("@/assets/images/logo-light.png")}
+          style={[styles.watermarkImage, { tintColor: watermarkColor }]}
           resizeMode="contain"
         />
       </View>
